@@ -131,6 +131,8 @@ class ConversationActivity : AppCompatActivity() {
     private val selectedMessageIds = LinkedHashSet<Long>()
     private val selectedMessageBodies = LinkedHashMap<Long, String>()
     private val messageBubbles = LinkedHashMap<Long, TextView>()
+    // Prevent the same newest message from animating again when SMS status broadcasts refresh the list.
+    private var lastAnimatedMessageId: Long = -1L
 
     private val messagesChangedReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
@@ -139,7 +141,7 @@ class ConversationActivity : AppCompatActivity() {
             val changedThreadId = intent.getLongExtra("thread_id", -1L).toString()
             if (changedThreadId == threadId) {
                 markConversationRead()
-                loadMessages()
+                loadMessages(animateLatest = true)
             }
         }
     }
@@ -182,6 +184,12 @@ class ConversationActivity : AppCompatActivity() {
                 maxOf(systemBars.bottom, ime.bottom)
 
             composerContainer.layoutParams = composerParams
+
+            MessagesMotion.animateComposerForIme(
+                composerContainer,
+                ime.bottom > 0,
+                8f * resources.displayMetrics.density
+            )
 
             if (ime.bottom > 0) {
                 messageList.post {
@@ -270,7 +278,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
                 val text = s?.toString() ?: ""
 
                 if (text.isEmpty()) {
-                    characterCounter.visibility = View.GONE
+                    MessagesMotion.animateCounter(characterCounter, false)
                     return
                 }
 
@@ -286,7 +294,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
                 val length = text.length
 
                 characterCounter.text = "$length / $limit"
-                characterCounter.visibility = View.VISIBLE
+                MessagesMotion.animateCounter(characterCounter, true)
             }
 
             override fun afterTextChanged(s: Editable?) = Unit
@@ -307,6 +315,33 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
         }
 
         val sendButton = findViewById<View>(R.id.sendButton)
+
+        // Lightweight press feedback; listeners return false so clicks and long-clicks remain intact.
+        MessagesMotion.installPressFeedback(findViewById(R.id.backButton), 0.94f)
+        MessagesMotion.installPressFeedback(findViewById(R.id.conversationMenuButton), 0.94f)
+        MessagesMotion.installPressFeedback(findViewById(R.id.attachmentButton), 0.94f)
+
+        // Returning false keeps normal click and long-click handling intact.
+        sendButton.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN ->
+                    MessagesMotion.animatePress(view, true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL ->
+                    MessagesMotion.animatePress(view, false)
+            }
+            false
+        }
+
+        messageInput.setOnFocusChangeListener { view, hasFocus ->
+            view.animate().cancel()
+            view.animate()
+                .scaleX(if (hasFocus) 1.004f else 1f)
+                .scaleY(if (hasFocus) 1.004f else 1f)
+                .setDuration(160L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.5f))
+                .start()
+        }
 
         sendButton.setOnClickListener {
             sendMessage()
@@ -517,6 +552,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
             -dp(188),
             -dp(4)
         )
+        MessagesMotion.animatePopup(menu)
     }
 
     private fun showBlockOptions() {
@@ -1272,7 +1308,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
         }
     }
 
-    private fun loadMessages() {
+    private fun loadMessages(animateLatest: Boolean = false) {
         messageBubbles.clear()
         messageList.removeAllViews()
 
@@ -1330,13 +1366,20 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
                         lastMessageDay = messageDay
                     }
 
+                    val shouldAnimate =
+                        animateLatest && cursor.isLast && messageId != lastAnimatedMessageId
+                    if (shouldAnimate) {
+                        lastAnimatedMessageId = messageId
+                    }
+
                     addMessageBubble(
                         messageId = messageId,
                         body = body,
                         date = date,
                         type = type,
                         status = status,
-                        messageAddress = messageAddress
+                        messageAddress = messageAddress,
+                        animate = shouldAnimate
                     )
                 }
             }
@@ -1565,7 +1608,8 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
         date: Long,
         type: Int,
         status: Int,
-        messageAddress: String
+        messageAddress: String,
+        animate: Boolean = false
     ) {
         val outgoing =
             type == Telephony.Sms.MESSAGE_TYPE_SENT ||
@@ -1825,6 +1869,10 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
+
+        if (animate) {
+            MessagesMotion.animateMessageBubble(container, outgoing)
+        }
     }
 
     private fun isEmojiOnlyMessage(value: String): Boolean {
@@ -2237,6 +2285,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
             0,
             -anchor.height - dp(8)
         )
+        MessagesMotion.animatePopup(content)
     }
 
     private fun enterMessageSelection(messageId: Long, body: String) {
@@ -2282,8 +2331,8 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
             }
             observer.addOnPreDrawListener(preDrawListener)
 
-            // The contact header stays visible; the toolbar is its own row.
-            toolbar.visibility = View.VISIBLE
+            // The contact header stays visible; animate only the toolbar row.
+            MessagesMotion.animateToolbar(toolbar, true)
         }
 
         findViewById<TextView>(R.id.messageSelectionCount).text =
@@ -2312,7 +2361,8 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
         selectedMessageIds.clear()
         selectedMessageBodies.clear()
 
-        findViewById<View>(R.id.messageSelectionToolbar).visibility = View.GONE
+        val toolbar = findViewById<View>(R.id.messageSelectionToolbar)
+        MessagesMotion.animateToolbar(toolbar, false)
 
         // The contact header remains visible throughout selection mode.
         loadMessages()
@@ -2558,6 +2608,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
         }
 
         attachmentPreviewScroll.visibility = View.VISIBLE
+        MessagesMotion.animateCounter(attachmentPreviewScroll, true)
 
         selectedAttachments.forEachIndexed { index, uri ->
 
@@ -2632,6 +2683,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
 
             frame.addView(remove)
             attachmentPreview.addView(frame)
+            MessagesMotion.animateAttachment(frame, index)
         }
     }
 
@@ -2825,6 +2877,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
             -dp(98),
             -dp(122)
         )
+        MessagesMotion.animatePopup(popupContent)
     }
 
     private fun sendMessage() {
@@ -2906,7 +2959,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
                 messageInput.text.clear()
                 selectedAttachments.clear()
                 showAttachmentPreviews()
-                loadMessages()
+                loadMessages(animateLatest = true)
                 return
 
             } catch (e: Exception) {
@@ -2994,7 +3047,7 @@ findViewById<TextView>(R.id.conversationTitle).text = contactName
 
             messageInput.text.clear()
             clearDraft()
-            loadMessages()
+            loadMessages(animateLatest = true)
 
         } catch (e: Exception) {
             Toast.makeText(

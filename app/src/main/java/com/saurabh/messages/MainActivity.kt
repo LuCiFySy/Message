@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private val selectedThreadIds = LinkedHashSet<String>()
 
     private val contactNameCache = HashMap<String, String?>()
+    private var hasAnimatedConversationList = false
 
     private val smsRoleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -162,6 +163,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(
                 Intent(this, SettingsActivity::class.java)
             )
+            overridePendingTransition(R.anim.messages_activity_enter, R.anim.messages_activity_exit)
         }
 
         findViewById<View>(R.id.searchButton).setOnClickListener {
@@ -1035,9 +1037,12 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         emptyText.visibility = View.GONE
 
-                        conversations.values.sortedByDescending { it.date }.forEach { conversation ->
-                            addConversationView(conversation)
-                        }
+                        val shouldAnimateRows = !hasAnimatedConversationList
+                        conversations.values.sortedByDescending { it.date }
+                            .forEachIndexed { index, conversation ->
+                                addConversationView(conversation, shouldAnimateRows, index)
+                            }
+                        hasAnimatedConversationList = true
                     }
                 }
 
@@ -1650,7 +1655,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun addConversationView(conversation: Conversation) {
+    private fun addConversationView(
+        conversation: Conversation,
+        animateEntrance: Boolean = false,
+        position: Int = 0
+    ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1841,6 +1850,7 @@ val textContainer = LinearLayout(this).apply {
                     putExtra("address", conversation.address)
                 }
                 startActivity(intent)
+                overridePendingTransition(R.anim.messages_activity_enter, R.anim.messages_activity_exit)
             }
         }
 
@@ -1854,6 +1864,10 @@ val textContainer = LinearLayout(this).apply {
                 bottomMargin = dp(2)
             }
         )
+
+        if (animateEntrance) {
+            MessagesMotion.animateConversationRow(row, position)
+        }
     }
 
         private fun loadContactPhoto(
